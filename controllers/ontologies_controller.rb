@@ -1,4 +1,5 @@
 require 'time'
+require 'zlib'
 
 class OntologiesController < ApplicationController
 
@@ -214,10 +215,20 @@ class OntologiesController < ApplicationController
       error 404, "No visualisation available for ontology #{params['acronym']}" if sub.nil?
 
       json_path = sub.vowl_json_path
-      error 404, "Visualisation not found for ontology #{params['acronym']}" unless File.file?(json_path)
-
+      gz_path = "#{json_path}.gz"
       content_type 'application/json'
-      send_file json_path, disposition: 'inline'
+
+      if File.file?(gz_path)
+        headers 'Vary' => 'Accept-Encoding'
+        if request.env['HTTP_ACCEPT_ENCODING'].to_s.include?('gzip')
+          headers 'Content-Encoding' => 'gzip'
+          send_file gz_path, disposition: 'inline', type: 'application/json'
+        end
+        stream { |out| Zlib::GzipReader.open(gz_path) { |gz| while (chunk = gz.read(1 << 20)) do out << chunk end } }
+      else
+        error 404, "Visualisation not found for ontology #{params['acronym']}" unless File.file?(json_path)
+        send_file json_path, disposition: 'inline'
+      end
     end
 
     private

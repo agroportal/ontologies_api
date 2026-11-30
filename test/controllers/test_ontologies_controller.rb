@@ -281,6 +281,22 @@ class TestOntologiesController < TestCase
     assert_equal(404, last_response.status)
   end
 
+  def test_vowl_data_gzip
+    ont = create_ontologies_and_submissions(ont_count: 1, submission_count: 1, process_submission: false)[2].first
+    ont.bring_remaining
+    add_vowl_data(ont, '{"class":[]}', gzip: true)
+
+    get "/ontologies/#{ont.acronym}/vowl", {}, { 'HTTP_ACCEPT_ENCODING' => 'gzip, deflate' }
+    assert_equal(200, last_response.status, msg=get_errors(last_response))
+    assert_equal("gzip", last_response.headers['Content-Encoding'])
+    assert_equal('{"class":[]}', Zlib.gunzip(last_response.body))
+
+    get "/ontologies/#{ont.acronym}/vowl"
+    assert_equal(200, last_response.status, msg=get_errors(last_response))
+    assert_nil(last_response.headers['Content-Encoding'])
+    assert_equal('{"class":[]}', last_response.body)
+  end
+
   def test_vowl_data_acl_only
     ont = create_ontologies_and_submissions(ont_count: 1, submission_count: 1, process_submission: false)[2].first
     ont.bring_remaining
@@ -445,11 +461,15 @@ class TestOntologiesController < TestCase
 
   private
 
-  def add_vowl_data(ont, json)
+  def add_vowl_data(ont, json, gzip: false)
     sub = ont.latest_submission(status: :any)
     sub.bring_remaining
     FileUtils.mkdir_p(File.dirname(sub.vowl_json_path))
-    File.write(sub.vowl_json_path, json)
+    if gzip
+      File.binwrite("#{sub.vowl_json_path}.gz", Zlib.gzip(json))
+    else
+      File.write(sub.vowl_json_path, json)
+    end
     sub.add_submission_status(LinkedData::Models::SubmissionStatus.find("VOWL").first)
     sub.save
   end
