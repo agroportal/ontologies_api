@@ -135,7 +135,8 @@ use Rack::RequestLang
 
 # Outside Authorization (sets REMOTE_USER) and Rack::Cache: reports the user to nginx
 use Rack::ApiUserHeader
-use LinkedData::Security::Authorization
+require_relative 'config/keyless_doc_examples'
+use LinkedData::Security::Authorization, keyless_requests: KEYLESS_DOC_EXAMPLES
 use LinkedData::Security::AccessDenied
 
 if LinkedData::OntologiesAPI.settings.enable_throttling
