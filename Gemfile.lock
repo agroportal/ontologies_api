@@ -17,7 +17,7 @@ GIT
 
 GIT
   remote: https://github.com/agroportal/ontologies_linked_data.git
-  revision: d44421a2f34311cc69155c0c5c6625fbaee04475
+  revision: 970f066bd59097a76ed3e551562813821f08a5a3
   branch: master
   specs:
     ontologies_linked_data (0.0.1)
@@ -40,7 +40,7 @@ GIT
 
 GIT
   remote: https://github.com/ontoportal/goo.git
-  revision: 8e25ea9dc014cd9530d25366b0ad1901108d1f13
+  revision: 02a5a1b430ddaa1fe931a7fe3dc3e29a78f5ca0f
   branch: master
   specs:
     goo (0.0.2)
