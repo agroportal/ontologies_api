@@ -181,20 +181,15 @@ class TestOntologiesController < TestCase
     assert_equal(1, onts.length, msg="Failed to create 1 ontology?")
     ont = onts.first
     assert_instance_of(Ontology, ont, msg="ont is not a #{Ontology.class}")
-    # Clear restrictions on downloads
-    LinkedData::OntologiesAPI.settings.restrict_download = []
     # Download the latest submission (the generic ontology download)
     acronym = created_ont_acronyms.first
     get "/ontologies/#{acronym}/download"
     assert_equal(200, last_response.status, msg='failed download for ontology : ' + get_errors(last_response))
-    # Add restriction on download
-    LinkedData::OntologiesAPI.settings.restrict_download = [acronym]
-    # Try download
-    get "/ontologies/#{acronym}/download"
-    # download should fail with a 403 status
-    assert_equal(403, last_response.status, msg='failed to restrict download for ontology : ' + get_errors(last_response))
-    # Clear restrictions on downloads
-    LinkedData::OntologiesAPI.settings.restrict_download = []
+    # With the acronym restricted, the same download should fail with a 403.
+    with_settings(LinkedData::OntologiesAPI.settings, restrict_download: [acronym]) do
+      get "/ontologies/#{acronym}/download"
+      assert_equal(403, last_response.status, msg='failed to restrict download for ontology : ' + get_errors(last_response))
+    end
     # see also test_ontologies_submissions_controller::test_download_submission
   end
 
@@ -248,20 +243,83 @@ class TestOntologiesController < TestCase
       ont.viewingRestriction = "private"
       ont.save
 
-      LinkedData.settings.enable_security = true
+      with_settings(enable_security: true) do
+        get "/ontologies/#{acronym}/download?apikey=#{allowed_user.apikey}"
+        assert_equal(200, last_response.status, msg="User who is in ACL couldn't download ontology")
 
-      get "/ontologies/#{acronym}/download?apikey=#{allowed_user.apikey}"
-      assert_equal(200, last_response.status, msg="User who is in ACL couldn't download ontology")
+        get "/ontologies/#{acronym}/download?apikey=#{blocked_user.apikey}"
+        assert_equal(403, last_response.status, msg="User who isn't in ACL could download ontology")
 
-      get "/ontologies/#{acronym}/download?apikey=#{blocked_user.apikey}"
-      assert_equal(403, last_response.status, msg="User who isn't in ACL could download ontology")
-
-      admin = ont.administeredBy.first
-      admin.bring(:apikey)
-      get "/ontologies/#{acronym}/download?apikey=#{admin.apikey}"
-      assert_equal(200, last_response.status, msg="Admin couldn't download ontology")
+        admin = ont.administeredBy.first
+        admin.bring(:apikey)
+        get "/ontologies/#{acronym}/download?apikey=#{admin.apikey}"
+        assert_equal(200, last_response.status, msg="Admin couldn't download ontology")
+      end
     ensure
-      LinkedData.settings.enable_security = false
+      del = User.find("allowed").first
+      del.delete if del
+      del = User.find("blocked").first
+      del.delete if del
+    end
+  end
+
+  def test_vowl_data
+    ont = create_ontologies_and_submissions(ont_count: 1, submission_count: 1, process_submission: false)[2].first
+    ont.bring_remaining
+    acronym = ont.acronym
+
+    get "/ontologies/#{acronym}/vowl"
+    assert_equal(404, last_response.status, msg="Graph data served without the VOWL status")
+
+    add_vowl_data(ont, '{"class":[]}')
+    get "/ontologies/#{acronym}/vowl"
+    assert_equal(200, last_response.status, msg=get_errors(last_response))
+    assert_equal("application/json", last_response.content_type)
+    assert_equal('{"class":[]}', last_response.body)
+
+    get "/ontologies/NOT_AN_ONTOLOGY/vowl"
+    assert_equal(404, last_response.status)
+  end
+
+  def test_vowl_data_gzip
+    ont = create_ontologies_and_submissions(ont_count: 1, submission_count: 1, process_submission: false)[2].first
+    ont.bring_remaining
+    add_vowl_data(ont, '{"class":[]}', gzip: true)
+
+    get "/ontologies/#{ont.acronym}/vowl", {}, { 'HTTP_ACCEPT_ENCODING' => 'gzip, deflate' }
+    assert_equal(200, last_response.status, msg=get_errors(last_response))
+    assert_equal("gzip", last_response.headers['Content-Encoding'])
+    assert_equal('{"class":[]}', Zlib.gunzip(last_response.body))
+
+    get "/ontologies/#{ont.acronym}/vowl"
+    assert_equal(200, last_response.status, msg=get_errors(last_response))
+    assert_nil(last_response.headers['Content-Encoding'])
+    assert_equal('{"class":[]}', last_response.body)
+  end
+
+  def test_vowl_data_acl_only
+    ont = create_ontologies_and_submissions(ont_count: 1, submission_count: 1, process_submission: false)[2].first
+    ont.bring_remaining
+    add_vowl_data(ont, '{"class":[]}')
+
+    begin
+      allowed_user = User.new(username: "allowed", email: "test1@example.org", password: "12345")
+      allowed_user.save
+      blocked_user = User.new(username: "blocked", email: "test2@example.org", password: "12345")
+      blocked_user.save
+
+      ont.acl = [allowed_user]
+      ont.viewingRestriction = "private"
+      ont.save
+
+      with_settings(enable_security: true) do
+        get "/ontologies/#{ont.acronym}/vowl?apikey=#{allowed_user.apikey}"
+        assert_equal(200, last_response.status, msg="User who is in ACL couldn't read the graph data")
+
+        get "/ontologies/#{ont.acronym}/vowl?apikey=#{blocked_user.apikey}"
+        assert_equal(403, last_response.status, msg="User who isn't in ACL could read the graph data")
+      end
+    ensure
       del = User.find("allowed").first
       del.delete if del
       del = User.find("blocked").first
@@ -287,23 +345,23 @@ class TestOntologiesController < TestCase
       start_server
       sub.pullLocation = RDF::IRI.new(@@server_url)
       sub.save
-      LinkedData.settings.enable_security = true
-      post "/ontologies/#{acronym}/pull?apikey=#{allowed_user.apikey}"
-      assert_equal(204, last_response.status, msg="The ontology admin was unable to execute the on-demand pull")
+      with_settings(enable_security: true) do
+        post "/ontologies/#{acronym}/pull?apikey=#{allowed_user.apikey}"
+        assert_equal(204, last_response.status, msg="The ontology admin was unable to execute the on-demand pull")
 
-      blocked_user = User.new({
-        username: "blocked",
-        email: "test@example.org",
-        password: "12345"
-      })
-      blocked_user.save
-      post "/ontologies/#{acronym}/pull?apikey=#{blocked_user.apikey}"
-      assert_equal(403, last_response.status, msg="An unauthorized user was able to execute the on-demand pull")
+        blocked_user = User.new({
+          username: "blocked",
+          email: "test@example.org",
+          password: "12345"
+        })
+        blocked_user.save
+        post "/ontologies/#{acronym}/pull?apikey=#{blocked_user.apikey}"
+        assert_equal(403, last_response.status, msg="An unauthorized user was able to execute the on-demand pull")
+      end
     ensure
       del = User.find("blocked").first
       del.delete if del
       stop_server
-      LinkedData.settings.enable_security = false
       del = User.find("blocked").first
       del.delete if del
     end
@@ -402,6 +460,19 @@ class TestOntologiesController < TestCase
   end
 
   private
+
+  def add_vowl_data(ont, json, gzip: false)
+    sub = ont.latest_submission(status: :any)
+    sub.bring_remaining
+    FileUtils.mkdir_p(File.dirname(sub.vowl_json_path))
+    if gzip
+      File.binwrite("#{sub.vowl_json_path}.gz", Zlib.gzip(json))
+    else
+      File.write(sub.vowl_json_path, json)
+    end
+    sub.add_submission_status(LinkedData::Models::SubmissionStatus.find("VOWL").first)
+    sub.save
+  end
 
   def start_server
     ont_path = File.expand_path("../../data/ontology_files/BRO_v3.2.owl", __FILE__)

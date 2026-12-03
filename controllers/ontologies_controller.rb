@@ -1,4 +1,5 @@
 require 'time'
+require 'zlib'
 
 class OntologiesController < ApplicationController
 
@@ -182,8 +183,7 @@ class OntologiesController < ApplicationController
       report_path = sub.foops_report_path
       error 404, "FAIRness report not found for ontology #{params['acronym']}" unless File.file?(report_path)
 
-      content_type 'application/json'
-      send_file report_path, disposition: 'inline'
+      reply MultiJson.load(File.read(report_path))
     end
 
     ##
@@ -200,8 +200,35 @@ class OntologiesController < ApplicationController
       report_path = sub.oops_report_path
       error 404, "Pitfall report not found for ontology #{params['acronym']}" unless File.file?(report_path)
 
+      reply MultiJson.load(File.read(report_path))
+    end
+
+    ##
+    # WebVOWL graph data computed once by the submission pipeline
+    get '/:acronym/vowl' do
+      ont = Ontology.find(params["acronym"]).include(Ontology.goo_attrs_to_load).first
+      error 404, "Ontology #{params['acronym']} not found" if ont.nil?
+      ont.bring(:viewingRestriction) if ont.bring?(:viewingRestriction)
+      check_access(ont)
+
+      sub = ont.latest_submission(status: :vowl)
+      error 404, "No visualisation available for ontology #{params['acronym']}" if sub.nil?
+
+      json_path = sub.vowl_json_path
+      gz_path = "#{json_path}.gz"
       content_type 'application/json'
-      send_file report_path, disposition: 'inline'
+
+      if File.file?(gz_path)
+        headers 'Vary' => 'Accept-Encoding'
+        if request.env['HTTP_ACCEPT_ENCODING'].to_s.include?('gzip')
+          headers 'Content-Encoding' => 'gzip'
+          send_file gz_path, disposition: 'inline', type: 'application/json'
+        end
+        stream { |out| Zlib::GzipReader.open(gz_path) { |gz| while (chunk = gz.read(1 << 20)) do out << chunk end } }
+      else
+        error 404, "Visualisation not found for ontology #{params['acronym']}" unless File.file?(json_path)
+        send_file json_path, disposition: 'inline'
+      end
     end
 
     get '/:acronym/documentation' do

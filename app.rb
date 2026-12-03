@@ -28,6 +28,7 @@ require_relative 'lib/rack/slow_requests'
 require_relative 'lib/rack/param_translator'
 require_relative 'lib/rack/slice_detection'
 require_relative 'lib/rack/request_lang'
+require_relative 'lib/rack/api_user_header'
 
 # Logging setup
 require_relative 'config/logging'
@@ -132,7 +133,10 @@ use Rack::ParamTranslator
 use RequestStore::Middleware
 use Rack::RequestLang
 
-use LinkedData::Security::Authorization
+# Outside Authorization (sets REMOTE_USER) and Rack::Cache: reports the user to nginx
+use Rack::ApiUserHeader
+require_relative 'config/keyless_doc_examples'
+use LinkedData::Security::Authorization, keyless_requests: KEYLESS_DOC_EXAMPLES
 use LinkedData::Security::AccessDenied
 
 if LinkedData::OntologiesAPI.settings.enable_throttling
